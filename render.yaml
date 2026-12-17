@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: styleforge-2d
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: VISION_MODEL
+        sync: false
+      - key: IMAGE_MODEL
+        sync: false
+      - key: AI_PROVIDER_NAME
+        value: OpenAI-compatible provider
