@@ -40,15 +40,27 @@ class StyleRequest(BaseModel):
  extra: str = ""
 
 def cfg():
- return {"base":os.getenv("AI_BASE_URL","").rstrip("/"),"key":os.getenv("AI_API_KEY",""),"vision":os.getenv("VISION_MODEL",""),"image":os.getenv("IMAGE_MODEL",""),"name":os.getenv("AI_PROVIDER_NAME","OpenAI-compatible provider")}
+ # Independent provider credentials: vision and image may use different vendors.
+ legacy_base=os.getenv("AI_BASE_URL","").rstrip("/")
+ legacy_key=os.getenv("AI_API_KEY","")
+ return {
+  "vision_base":os.getenv("VISION_BASE_URL",legacy_base).rstrip("/"),
+  "vision_key":os.getenv("VISION_API_KEY",legacy_key),
+  "vision":os.getenv("VISION_MODEL",""),
+  "image_base":os.getenv("IMAGE_BASE_URL",legacy_base).rstrip("/"),
+  "image_key":os.getenv("IMAGE_API_KEY",legacy_key),
+  "image":os.getenv("IMAGE_MODEL",""),
+  "vision_provider":os.getenv("VISION_PROVIDER_NAME","Vision provider"),
+  "image_provider":os.getenv("IMAGE_PROVIDER_NAME","Image provider")
+ }
 @app.get("/api/health")
 async def health():
  c=cfg()
- return {"status":"ok","app":"StyleForge 2D","version":"1.0.0","ai_configured":bool(c["base"] and c["key"]),"vision_model":c["vision"] or None,"image_model":c["image"] or None}
+ return {"status":"ok","app":"StyleForge 2D","version":"1.1.0","ai_configured":bool(c["vision_base"] and c["vision_key"] and c["vision"] and c["image_base"] and c["image_key"] and c["image"]),"vision_configured":bool(c["vision_base"] and c["vision_key"] and c["vision"]),"image_configured":bool(c["image_base"] and c["image_key"] and c["image"]),"vision_model":c["vision"] or None,"image_model":c["image"] or None}
 @app.get("/api/config")
 async def config():
  c=cfg()
- return {"provider":c["name"],"ai_configured":bool(c["base"] and c["key"]),"vision_available":bool(c["base"] and c["key"] and c["vision"]),"image_available":bool(c["base"] and c["key"] and c["image"]),"dimensions":[{"key":k,"label":n,"guide":g} for k,n,g in DIMENSIONS],"presets":PRESETS}
+ return {"provider":"multi-provider","vision_provider":c["vision_provider"],"image_provider":c["image_provider"],"ai_configured":bool(c["vision_base"] and c["vision_key"] and c["vision"] and c["image_base"] and c["image_key"] and c["image"]),"vision_available":bool(c["vision_base"] and c["vision_key"] and c["vision"]),"image_available":bool(c["image_base"] and c["image_key"] and c["image"]),"dimensions":[{"key":k,"label":n,"guide":g} for k,n,g in DIMENSIONS],"presets":PRESETS}
 def demo_analysis(filename,size,preset):
  p=PRESETS.get(preset,PRESETS["ink-wuxia"])
  tips=["区分外轮廓、结构线与装饰线的权重。","锁定头身比例和五官相对位置。","建立主色、辅助色、强调色三级配色。","先明确主光方向，再统一投影方向。","用高光形状、纹理尺度表现不同材质。","控制背景信息密度，保持主体轮廓清晰。","特效服从动作方向与画面节奏。","检查重心投影、关节方向和动作线连续性。","建立主体占比、视线方向与留白规则。","将精细细节集中在面部、手部和关键装备。"]
@@ -61,14 +73,14 @@ async def analyze(image:UploadFile=File(...),preset:str=Form("ink-wuxia")):
   im=Image.open(io.BytesIO(raw)).convert("RGB"); size=im.size
  except Exception: raise HTTPException(400,"无法读取图片，请上传PNG/JPG/WebP")
  c=cfg()
- if not(c["base"] and c["key"] and c["vision"]): return demo_analysis(image.filename or "reference",size,preset)
+ if not(c["vision_base"] and c["vision_key"] and c["vision"]): return demo_analysis(image.filename or "reference",size,preset)
  im.thumbnail((1400,1400)); buf=io.BytesIO(); im.save(buf,format="JPEG",quality=88)
  b64=base64.b64encode(buf.getvalue()).decode()
  prompt="请对图片进行完整2D动画风格分析。只描述可见证据，不推测不可见内容。返回JSON对象，字段style_name,summary,palette(HEX数组),dimensions(10项数组，每项含key,label,score 0-1,observation,recommendation),next_steps。十个维度："+json.dumps(DIMENSIONS,ensure_ascii=False)
  payload={"model":c["vision"],"messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,"+b64}}]}],"temperature":0.2}
  try:
   async with httpx.AsyncClient(timeout=120) as client:
-   r=await client.post(c["base"]+"/chat/completions",headers={"Authorization":"Bearer "+c["key"]},json=payload); r.raise_for_status()
+   r=await client.post(c["vision_base"]+"/chat/completions",headers={"Authorization":"Bearer "+c["vision_key"]},json=payload); r.raise_for_status()
   content=r.json()["choices"][0]["message"]["content"]; match=re.search(r"\{.*\}",content,re.S)
   out=json.loads(match.group(0) if match else content); out.update({"filename":image.filename,"image_size":{"width":size[0],"height":size[1]},"mode":"ai"}); return out
  except Exception as e: raise HTTPException(502,"视觉模型调用失败："+str(e)[:240])
@@ -81,11 +93,11 @@ async def prompt(req:StyleRequest):
 @app.post("/api/generate")
 async def generate(req:StyleRequest):
  c=cfg()
- if not(c["base"] and c["key"] and c["image"]): raise HTTPException(503,"尚未配置图像生成引擎。请设置AI_BASE_URL、AI_API_KEY、IMAGE_MODEL。")
+ if not(c["image_base"] and c["image_key"] and c["image"]): raise HTTPException(503,"尚未配置图像生成引擎。请设置IMAGE_BASE_URL、IMAGE_API_KEY、IMAGE_MODEL。")
  p=await prompt(req)
  try:
   async with httpx.AsyncClient(timeout=180) as client:
-   r=await client.post(c["base"]+"/images/generations",headers={"Authorization":"Bearer "+c["key"]},json={"model":c["image"],"prompt":p["positive"],"size":"1024x1024","n":1}); r.raise_for_status()
+   r=await client.post(c["image_base"]+"/images/generations",headers={"Authorization":"Bearer "+c["image_key"]},json={"model":c["image"],"prompt":p["positive"],"size":"1024x1024","n":1}); r.raise_for_status()
   item=r.json().get("data",[{}])[0]
   return {"mode":"ai","url":item.get("url"),"b64_json":item.get("b64_json"),"prompt":p}
  except Exception as e: raise HTTPException(502,"图像生成失败："+str(e)[:240])
