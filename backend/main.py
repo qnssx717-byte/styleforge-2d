@@ -42,13 +42,13 @@ class StyleRequest(BaseModel):
 def cfg():
  # Independent provider credentials: vision and image may use different vendors.
  legacy_base=os.getenv("AI_BASE_URL","").rstrip("/")
- legacy_key=os.getenv("AI_API_KEY","")
+ legacy_key="".join(os.getenv("AI_API_KEY","").split())
  return {
   "vision_base":os.getenv("VISION_BASE_URL",legacy_base).rstrip("/"),
-  "vision_key":os.getenv("VISION_API_KEY",legacy_key),
+  "vision_key":"".join(os.getenv("VISION_API_KEY",legacy_key).split()),
   "vision":os.getenv("VISION_MODEL",""),
   "image_base":os.getenv("IMAGE_BASE_URL",legacy_base).rstrip("/"),
-  "image_key":os.getenv("IMAGE_API_KEY",legacy_key),
+  "image_key":"".join(os.getenv("IMAGE_API_KEY",legacy_key).split()),
   "image":os.getenv("IMAGE_MODEL",""),
   "vision_provider":os.getenv("VISION_PROVIDER_NAME","Vision provider"),
   "image_provider":os.getenv("IMAGE_PROVIDER_NAME","Image provider")
