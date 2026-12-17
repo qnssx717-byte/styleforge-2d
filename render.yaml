@@ -9,13 +9,19 @@ services:
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
-      - key: AI_BASE_URL
+      - key: VISION_BASE_URL
         sync: false
-      - key: AI_API_KEY
+      - key: VISION_API_KEY
         sync: false
       - key: VISION_MODEL
         sync: false
+      - key: VISION_PROVIDER_NAME
+        value: Vision provider
+      - key: IMAGE_BASE_URL
+        sync: false
+      - key: IMAGE_API_KEY
+        sync: false
       - key: IMAGE_MODEL
         sync: false
-      - key: AI_PROVIDER_NAME
-        value: OpenAI-compatible provider
+      - key: IMAGE_PROVIDER_NAME
+        value: Image provider
