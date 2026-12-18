@@ -47,9 +47,11 @@ def cfg():
   "vision_base":os.getenv("VISION_BASE_URL",legacy_base).rstrip("/"),
   "vision_key":"".join(os.getenv("VISION_API_KEY",legacy_key).split()),
   "vision":os.getenv("VISION_MODEL",""),
-  "image_base":os.getenv("IMAGE_BASE_URL",legacy_base).rstrip("/"),
-  "image_key":"".join(os.getenv("IMAGE_API_KEY",legacy_key).split()),
-  "image":os.getenv("IMAGE_MODEL",""),
+  # Image engine defaults to the already configured SiliconFlow vision credentials.
+  # Explicit IMAGE_* variables can override these defaults independently.
+  "image_base":os.getenv("IMAGE_BASE_URL",os.getenv("VISION_BASE_URL",legacy_base)).rstrip("/"),
+  "image_key":"".join(os.getenv("IMAGE_API_KEY",os.getenv("VISION_API_KEY",legacy_key)).split()),
+  "image":os.getenv("IMAGE_MODEL","Kwai-Kolors/Kolors"),
   "vision_provider":os.getenv("VISION_PROVIDER_NAME","Vision provider"),
   "image_provider":os.getenv("IMAGE_PROVIDER_NAME","Image provider")
  }
@@ -93,14 +95,23 @@ async def prompt(req:StyleRequest):
 @app.post("/api/generate")
 async def generate(req:StyleRequest):
  c=cfg()
- if not(c["image_base"] and c["image_key"] and c["image"]): raise HTTPException(503,"尚未配置图像生成引擎。请设置IMAGE_BASE_URL、IMAGE_API_KEY、IMAGE_MODEL。")
+ if not(c["image_base"] and c["image_key"] and c["image"]):
+  raise HTTPException(503,"尚未配置图像生成引擎。请检查 IMAGE_BASE_URL、IMAGE_API_KEY、IMAGE_MODEL。")
  p=await prompt(req)
  try:
-  async with httpx.AsyncClient(timeout=180) as client:
-   r=await client.post(c["image_base"]+"/images/generations",headers={"Authorization":"Bearer "+c["image_key"]},json={"model":c["image"],"prompt":p["positive"],"size":"1024x1024","n":1}); r.raise_for_status()
-  item=r.json().get("data",[{}])[0]
-  return {"mode":"ai","url":item.get("url"),"b64_json":item.get("b64_json"),"prompt":p}
- except Exception as e: raise HTTPException(502,"图像生成失败："+str(e)[:240])
+  payload={"model":c["image"],"prompt":p["positive"],"image_size":"1024x1024","num_inference_steps":20,"guidance_scale":7.5}
+  async with httpx.AsyncClient(timeout=240) as client:
+   r=await client.post(c["image_base"]+"/images/generations",headers={"Authorization":"Bearer "+c["image_key"],"Content-Type":"application/json"},json=payload)
+   r.raise_for_status()
+  data=r.json()
+  items=data.get("images") or data.get("data") or []
+  item=items[0] if items else {}
+  return {"mode":"ai","url":item.get("url"),"b64_json":item.get("b64_json"),"seed":data.get("seed"),"prompt":p}
+ except httpx.HTTPStatusError as e:
+  detail=e.response.text[:400]
+  raise HTTPException(e.response.status_code,"SiliconFlow 图像生成接口返回错误："+detail)
+ except Exception as e:
+  raise HTTPException(502,"图像生成失败："+str(e)[:240])
 @app.get("/")
 async def index(): return FileResponse(STATIC/"index.html")
 @app.get("/manifest.webmanifest")
