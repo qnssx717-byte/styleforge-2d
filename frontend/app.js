@@ -13,7 +13,42 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>tab(b.dataset.t
 $("#image").onchange=e=>{file=e.target.files[0];$("#filename").textContent=file?file.name:"未选择文件";};
 function copy(text){if(navigator.clipboard?.writeText){navigator.clipboard.writeText(text).then(()=>alert("已复制。现在切换到 ChatGPT 对话，粘贴指令并附上同一张参考图。")).catch(()=>prompt("长按复制以下内容：",text));}else prompt("长按复制以下内容：",text);}
 $("#analyze").onclick=async()=>{if(!file)return alert("请先上传参考图");let fd=new FormData();fd.append("image",file);fd.append("preset",$("#preset").value);$("#analyze").disabled=true;$("#analyze").textContent="正在准备分析指令…";try{let r=await fetch("/api/analyze",{method:"POST",body:fd}),d=await r.json();if(!r.ok)throw Error(d.detail);$("#analysisResult").classList.remove("muted");$("#analysisResult").innerHTML='<b>分析指令已准备好</b><p>下一步：复制指令，在当前 ChatGPT 对话中上传同一张参考图并粘贴指令。分析完成后，把我返回的 JSON 粘贴到下方导入。</p><button class="copy" id="copyAnalysis">复制 ChatGPT 分析指令</button><p class="muted">图片：'+esc(d.filename)+' · '+d.image_size.width+' × '+d.image_size.height+'</p>';$("#copyAnalysis").onclick=()=>copy(d.handoff_prompt);}catch(e){alert(e.message||"准备失败");}finally{$("#analyze").disabled=false;$("#analyze").textContent="生成 ChatGPT 分析指令 →";}};
-$("#importAnalysis").onclick=()=>{try{let raw=$("#analysisJson").value.trim().replace(/^\x60{3}(?:json)?/i,"").replace(/\x60{3}$/,"").trim();analysis=JSON.parse(raw);if(!analysis.style_name)throw Error("缺少 style_name");let rules=analysis.style_rules||{};profile={...presets["ink-wuxia"],...rules,...analysis,palette:analysis.palette||profile.palette};profile.style_name=analysis.style_name;choose("ink-wuxia");profile={...profile,...rules,...analysis};$("#styleName").value=profile.style_name;$("#palette").value=(profile.palette||[]).join(", ");document.querySelectorAll("#fields textarea").forEach(e=>{if(profile[e.dataset.key])e.value=profile[e.dataset.key];});saveProfile(false);alert("分析结果已导入并保存。可前往“编辑”调整十个维度。");tab("editor");}catch(e){alert("导入失败："+e.message);}};
+function parseAnalysisJson(input){
+ let raw=String(input||"").replace(/^\\uFEFF/,"").trim();
+ raw=raw.replace(/^\x60{3}\\s*(?:json)?\\s*/i,"").replace(/\\s*\x60{3}$/,"").trim();
+ raw=raw.replace(/^<escape>/i,"").replace(/<\\/escape>$/i,"").trim();
+ const attempts=[raw,raw.replace(/\\\\([{}\\[\\],:])/g,"$1"),raw.replace(/\\\\([{}\\[\\],:])/g,"$1").replace(/\\\\(["'])/g,'"$1')];
+ let lastError;
+ for(const candidate of attempts){
+   try{
+     let value=JSON.parse(candidate);
+     if(typeof value==="string") value=JSON.parse(value);
+     if(value&&typeof value==="object"&&!Array.isArray(value)) return value;
+     lastError=new Error("JSON 顶层必须是对象");
+   }catch(err){lastError=err;}
+ }
+ throw new Error("JSON 格式无法解析。请粘贴以 { 开头、以 } 结尾的原始 JSON；系统已尝试清理多余反斜杠。详情："+(lastError?.message||"格式错误"));
+}
+$("#importAnalysis").onclick=()=>{try{
+ analysis=parseAnalysisJson($("#analysisJson").value);
+ if(!analysis.style_name)throw Error("缺少 style_name");
+ if(!Array.isArray(analysis.dimensions)||analysis.dimensions.length!==10)throw Error("dimensions 必须包含完整的十个维度");
+ const required=["linework","character_design","color_system","lighting","material_texture","background","effects","action","composition","detail_density"];
+ const dimKeys=analysis.dimensions.map(x=>x&&x.key);
+ if(required.some(k=>!dimKeys.includes(k)))throw Error("dimensions 缺少必要维度 key");
+ const rules=analysis.style_rules||{};
+ choose("ink-wuxia");
+ profile={...profile,...analysis,...rules,style_name:analysis.style_name,palette:Array.isArray(analysis.palette)?analysis.palette:profile.palette};
+ $("#styleName").value=profile.style_name;
+ $("#palette").value=(profile.palette||[]).join(", ");
+ document.querySelectorAll("#fields textarea").forEach(e=>{
+   const value=profile[e.dataset.key];
+   e.value=Array.isArray(value)?value.join("；"):String(value??"");
+ });
+ saveProfile(false);
+ alert("分析结果已导入并保存。已兼容多余转义符和常见包装格式。可前往“编辑”调整十个维度。");
+ tab("editor");
+ }catch(e){alert("导入失败："+e.message);}};
 $("#editPreset").onchange=e=>choose(e.target.value);
 $("#save").onclick=()=>{sync();saveProfile(true);};
 function saveProfile(show){sync();let item={id:Date.now(),updated:new Date().toISOString(),profile:JSON.parse(JSON.stringify(profile))};saved=[item,...saved.filter(x=>x.profile.style_name!==profile.style_name)];localStorage.setItem("sf2d_profiles",JSON.stringify(saved));if(show)alert("风格档案已保存在本机浏览器。");}
